@@ -1,74 +1,45 @@
-# Enterprise DNS Resolution
+# Deploying an Azure Public DNS Zone with Bicep
 
-![Azure](https://img.shields.io/badge/Azure-Cloud-0089D6?style=flat&logo=microsoftazure)
-![IaC](https://img.shields.io/badge/IaC-Bicep-007ACC?style=flat&logo=arm)
-![Verification](https://img.shields.io/badge/Validation-Verified-success?style=flat)
-![Architecture](https://img.shields.io/badge/Scope-Authoritative%20DNS-blueviolet?style=flat)
+## Objective
 
-Enterprise-grade authoritative DNS zone configuration and subdomain routing deployed via Infrastructure-as-Code (Bicep) and validated against Azure Anycast nameservers.
+Deploy an authoritative Azure Public DNS zone with an A record using Bicep, and validate name resolution against the Azure Anycast name servers.
 
----
+## Resources Created
 
-## 1. Business Problem & Architecture Overview
+- Public DNS zone `labdemo.com`, global location
+- A record `www` with TTL 3600 pointing to `10.10.10.10`
+- System NS and SOA record sets at the zone apex
+- Azure DNS name servers `ns1-05.azure-dns.com`, `ns2-05.azure-dns.net`, `ns3-05.azure-dns.org`, and `ns4-05.azure-dns.info`
+- Bicep template `infra/main.bicep` with parameters in `infra/main.bicepparam`
 
-Organizations hosting public-facing endpoints require highly available, low-latency, and distributed domain name resolution. Managing custom DNS virtual machines introduces operational patching burdens, single points of failure, and heightened attack surfaces. 
+## Implementation
 
-This project provisions an authoritative public DNS zone backed by Microsoft’s Anycast network, separating infrastructure apex metadata from modular host mapping.
+### 1. Define the DNS zone in Bicep
 
-   Internet / Client Query ([www.labdemo.com](https://www.labdemo.com))
-                      │
-                      ▼
-        [ Azure Anycast Edge DNS ]
- ns1-05.azure-dns.com / ns2-05.azure-dns.net
-                      │
-     ┌────────────────┴────────────────┐
-     ▼                                 ▼
-[ Apex Zone ]                   [ Host Record Set ]labdemo.com                     www.labdemo.com (A Record)Type: Public DNS Zone           Target: 10.10.10.10 (TTL: 3600s)
-### Architectural Resource Scope
+Defined the public DNS zone and the `www` A record in `infra/main.bicep`, with the zone name, TTL, and target IPv4 address supplied through `infra/main.bicepparam`. The apex NS and SOA records are managed by Azure.
 
-| Resource Type | Name / Scope | Type | Purpose |
-| :--- | :--- | :--- | :--- |
-| `Microsoft.Network/dnszones` | `labdemo.com` | Public | Authoritative Root DNS Zone |
-| `Microsoft.Network/dnszones/A` | `www` | Child (`/www`) | Host resolution to endpoint IPv4[cite: 4] |
-| `Microsoft.Network/dnszones/NS` | `@` | System Apex | Authoritative Anycast nameserver delegation[cite: 4] |
-| `Microsoft.Network/dnszones/SOA` | `@` | System Apex | Start of Authority zone metadata[cite: 4] |
+### 2. Review the deployed DNS zone
 
----
+Opened `labdemo.com` in the Azure Portal and confirmed the zone was global, held 3 record sets, and was assigned the four Azure DNS name servers.
 
-## 2. Codified Infrastructure (Bicep)
+![Public DNS zone](images/01-public-dns-zone.png)
 
-Raw ARM templates frequently export system-generated, read-only apex NS and SOA records containing static serial numbers[cite: 4]. This implementation uses idiomatic Bicep to decouple platform records and manage application-layer routing deterministically.
+### 3. Review the record sets
 
-```bicep
-// Provision Global Authoritative DNS Zone
-resource dnsZone 'Microsoft.Network/dnszones@2023-07-01-preview' = {
-  name: zoneName
-  location: 'global'
-  properties: {
-    zoneType: 'Public'
-  }
-}
+Reviewed the record sets and confirmed the NS record set, the SOA record set, and the `www` A record pointing to `10.10.10.10` with TTL 3600.
 
-// Provision Subdomain A-Record Mapping
-resource aRecord 'Microsoft.Network/dnszones/A@2023-07-01-preview' = {
-  parent: dnsZone
-  name: 'www'
-  properties: {
-    TTL: aRecordTtl
-    ARecords: [
-      {
-        ipv4Address: targetIpv4Address
-      }
-    ]
-  }
-}
-Deploy using Azure CLI:Bashaz deployment group create \
-  --resource-group rg-dns-networking \
-  --template-file infra/main.bicep \
-  --parameters infra/main.bicepparam
-3. Implementation & Verification ProofA. Authoritative Zone InstantiationThe public DNS zone was provisioned across Azure's globally distributed Anycast network, establishing redundant primary nameservers (ns1-05.azure-dns.com through ns4-05.azure-dns.info).   B. Host Record Set PopulationThe www host record was populated with a 3600-second TTL mapping directly to the target endpoint 10.10.10.10 alongside system apex SOA/NS records.   C. Authoritative Name Resolution ValidationBecause the custom domain lacks parent registrar delegation, resolution was tested by directly querying the authoritative Azure Anycast nameserver (ns1-05.azure-dns.com) via nslookup.   Bash$ nslookup [www.labdemo.com](https://www.labdemo.com) ns1-05.azure-dns.com.
-Server:         ns1-05.azure-dns.com.
-Address:        13.107.236.5#53
+![DNS record sets](images/02-dns-recordsets.png)
 
-Name:   [www.labdemo.com](https://www.labdemo.com)
-Address: 10.10.10.10
+## Validation
+
+Queried the authoritative name server directly from Azure Cloud Shell with `nslookup www.labdemo.com ns1-05.azure-dns.com`. The answer returned `10.10.10.10` for `www.labdemo.com`, confirming authoritative name resolution.
+
+![Validate DNS resolution](images/03-validate-dns-resolution.png)
+
+## Key Learnings
+
+- Azure Public DNS zones on the Anycast name server network
+- Defining DNS zones and A records in Bicep with parameter files
+- Apex NS and SOA record sets managed by Azure
+- Record TTL configuration
+- Validating resolution with `nslookup` against an authoritative server
